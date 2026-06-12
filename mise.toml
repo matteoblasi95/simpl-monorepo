@@ -243,13 +243,13 @@ fi
 keylogin
 secret_authority="$(getsecret authority)"
 secret_consumer="$(getsecret consumer)"
-out={{vars.pathSimplBackend}}/tests/test-automation/src/test/resources/environments/environments-local.yaml
+out={{vars.pathSimplBackend}}/tests/test-automation/src/test/resources/environments/local.yaml
 
 echo "Output file: $out"
 echo "Secret authority: $secret_authority"
 echo "Secret consumer: $secret_consumer"
-yq eval '.environments[0].service-accounts[].secret = "'$secret_authority'"' -i {{vars.pathSimplBackend}}/tests/test-automation/src/test/resources/environments/environments-local.yaml
-yq eval '.environments[1].service-accounts[].secret = "'$secret_consumer'"' -i {{vars.pathSimplBackend}}/tests/test-automation/src/test/resources/environments/environments-local.yaml
+yq eval '.environments[0].service-accounts[].secret = "'$secret_authority'"' -i {{vars.pathSimplBackend}}/tests/test-automation/src/test/resources/environments/local.yaml
+yq eval '.environments[1].service-accounts[].secret = "'$secret_consumer'"' -i {{vars.pathSimplBackend}}/tests/test-automation/src/test/resources/environments/local.yaml
 """,
 ]
 
@@ -398,6 +398,7 @@ run = [
   --dependency-update \
   --create-namespace \
   -n local-authority \
+  --timeout 20m \
   --set keycloak.livenessProbe.enabled=false \
   --set-string postgrest.primary.initdb.scripts.restoreEjbca="" \
   local-authority \
@@ -920,10 +921,11 @@ for file in "${FILES[@]}"; do
 done
 """
 
+
 [tasks."db:clean"]
 shell = "bash -ec"
 run = """
-  DB_CLEAN_ALL="$1"
+DB_CLEAN_ALL="$1"
 db=()
 db+=(authority_authenticationprovider)
 db+=(authority_identityprovider)
@@ -933,42 +935,46 @@ db+=(authority_usersroles)
 db+=(consumer_authenticationprovider)
 db+=(consumer_usersroles)
 
-  if [ -n "${DB_CLEAN_ALL}" ] && [ "${DB_CLEAN_ALL}" == "1" ]; then
-db+=(authority_ejbca:ejbca)
-db+=(keycloak)
-  fi
-mise run db:clean_service "${db[@]}"
-  wait
+if [ -n "${DB_CLEAN_ALL}" ] && [ "${DB_CLEAN_ALL}" == "1" ]; then
+  db+=(authority_ejbca:ejbca)
+  db+=(keycloak)
+fi
+
+mise run db:clean_service -- "${db[@]}"
 """
+
 
 [tasks."db:clean_service"]
 shell = "bash -ec"
 run = """
 db_clean() {
-if [[ $# < 1 ]]; then
-echo "Missing database arguments"
-exit 1
-fi
-kubectl --namespace local-authority exec -i local-authority-postgresql-0 -- bash -eb /dev/stdin "$@" << 'EOF'
-  export PGPASSWORD=postgres
-  for line in "$@"; do
-  (
-    db="$(cut -d: -f 1 <<<"$line")"
-    user="$(cut -d: -f 2- <<<"$line")"
-    if [ -z "$user" ]; then
-      user="$db"
-    fi
-    echo "Clean database db=[$db] user=[$user]"
-    dropdb -f -U postgres "$db"
-    createdb -U postgres -O "$user" "$db"
-    echo "Done database: db=[$db] user=[$user]"
-  ) &
-  done
-  wait
+  if [[ $# < 1 ]]; then
+    echo "Missing database arguments"
+    exit 1
+  fi
+
+  kubectl --namespace local-authority exec -i local-authority-postgresql-0 -- bash -eb /dev/stdin "$@" << 'EOF'
+    export PGPASSWORD=postgres
+    for line in "$@"; do
+      (
+        db="$(cut -d: -f 1 <<<"$line")"
+        user="$(cut -d: -f 2- <<<"$line")"
+        if [ -z "$user" ]; then
+          user="$db"
+        fi
+        echo "Clean database db=[$db] user=[$user]"
+        dropdb -f -U postgres "$db"
+        createdb -U postgres -O "$user" "$db"
+        echo "Done database: db=[$db] user=[$user]"
+      ) &
+    done
+    wait
 EOF
 }
-db_clean
+
+db_clean "$@"
 """
+
 
 [tasks."services:token"]
 shell = "bash -ec"
